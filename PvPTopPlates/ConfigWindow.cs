@@ -27,7 +27,7 @@ namespace PvPTopPlates;
 internal sealed class ConfigWindow : Window, IDisposable
 {
     private const string BoostyUrl = "https://boosty.to/aloyb";
-    private const string HipolinkUrl = "https://hipolink.net/kwuwa";
+    private const string HipolinkUrl = "https://hipolink.net/aloyb";
     private const string GitHubUrl = "https://github.com/Kwuwa/JarvisPvP";
     private const string NewIssueUrl = GitHubUrl + "/issues/new?title=%5BBug%5D%20";
     private const ImGuiWindowFlags BaseFlags =
@@ -42,6 +42,7 @@ internal sealed class ConfigWindow : Window, IDisposable
         ("tab_icons", FontAwesomeIcon.ShieldAlt),
         ("tab_debuffs", FontAwesomeIcon.Skull),
         ("tab_targeting", FontAwesomeIcon.Crosshairs),
+        ("tab_queue", FontAwesomeIcon.HourglassHalf),
         ("tab_appearance", FontAwesomeIcon.Palette),
         ("tab_changelog", FontAwesomeIcon.History),
         ("tab_diagnostics", FontAwesomeIcon.Bug),
@@ -57,6 +58,7 @@ internal sealed class ConfigWindow : Window, IDisposable
     private readonly IFontHandle russianValueFont;
     private IDisposable? pushedWindowFont;
     private Configuration? beforeImport;
+    private int lastProfile = -1;
     private readonly HashSet<long> selectedLines = new();
     private ImFontPtr iconFont;
     private bool hasIconFont;
@@ -102,18 +104,7 @@ internal sealed class ConfigWindow : Window, IDisposable
 
         // The game fonts have no Cyrillic: the window uses Dalamud's default font with Cyrillic merged in from the
         // bundled Noto Sans CJK, and the Russian header / tile values use Noto at the game fonts' sizes.
-        windowFont = Plugin.PluginInterface.UiBuilder.FontAtlas.NewDelegateFontHandle(e => e.OnPreBuild(tk =>
-        {
-            var font = tk.AddDalamudDefaultFont(-1, null);
-            var size = Plugin.PluginInterface.UiBuilder.DefaultFontSpec.SizePx;
-            tk.AddDalamudAssetFont(DalamudAsset.NotoSansCjkMedium, new SafeFontConfig
-            {
-                SizePx = size,
-                GlyphRanges = CyrillicRanges,
-                MergeFont = font,
-            });
-            tk.AttachExtraGlyphsForDalamudLanguage(new SafeFontConfig { SizePx = size, MergeFont = font });
-        }));
+        windowFont = WindowFont(1f);
         russianTitleFont = NotoFont(22f);
         russianValueFont = NotoFont(17f);
 
@@ -139,6 +130,23 @@ internal sealed class ConfigWindow : Window, IDisposable
 
     private static readonly ushort[] CyrillicRanges = { 0x0400, 0x052F, 0x2010, 0x205E, 0 };
     private static readonly ushort[] LatinCyrillicRanges = { 0x0020, 0x00FF, 0x0400, 0x052F, 0x2010, 0x205E, 0 };
+
+    /// <summary>Dalamud's default font with Cyrillic merged in, built at a share of the default size (sharp, not scaled).</summary>
+    private static IFontHandle WindowFont(float factor)
+    {
+        return Plugin.PluginInterface.UiBuilder.FontAtlas.NewDelegateFontHandle(e => e.OnPreBuild(tk =>
+        {
+            var size = MathF.Round(Plugin.PluginInterface.UiBuilder.DefaultFontSpec.SizePx * factor);
+            var font = tk.AddDalamudDefaultFont(factor >= 0.999f ? -1 : size, null);
+            tk.AddDalamudAssetFont(DalamudAsset.NotoSansCjkMedium, new SafeFontConfig
+            {
+                SizePx = size,
+                GlyphRanges = CyrillicRanges,
+                MergeFont = font,
+            });
+            tk.AttachExtraGlyphsForDalamudLanguage(new SafeFontConfig { SizePx = size, MergeFont = font });
+        }));
+    }
 
     private static IFontHandle NotoFont(float sizePx)
     {
@@ -212,6 +220,13 @@ internal sealed class ConfigWindow : Window, IDisposable
         finally
         {
             ImGui.PopStyleVar(2);
+        }
+
+        // the preview measures the plates again after any change or another profile (sizes can differ a lot)
+        if (changed || configuration.ActiveProfile != lastProfile)
+        {
+            renderer.ResetPreviewLayout();
+            lastProfile = configuration.ActiveProfile;
         }
 
         // the plates read the settings live; the file is written once a slider or colour picker is let go
@@ -307,7 +322,16 @@ internal sealed class ConfigWindow : Window, IDisposable
 
         drawList.AddRectFilled(start, start + new Vector2(logo), U32(palette.CardBg), palette.Rounding * s);
         drawList.AddRect(start, start + new Vector2(logo), U32(palette.CardBorder), palette.Rounding * s, ImDrawFlags.None, palette.BorderSize);
-        Glyphs.CrossedSwords(drawList, start + new Vector2(logo * 0.5f), logo * 0.56f, U32(palette.Accent), U32(new Vector4(0f, 0f, 0f, 0.55f)), s);
+        var crystal = Logo();
+        if (crystal != null)
+        {
+            var inset = new Vector2(3f * s);
+            drawList.AddImage(crystal.Handle, start + inset, start + new Vector2(logo) - inset);
+        }
+        else
+        {
+            Glyphs.CrossedSwords(drawList, start + new Vector2(logo * 0.5f), logo * 0.56f, U32(palette.Accent), U32(new Vector4(0f, 0f, 0f, 0.55f)), s);
+        }
 
         // the swords logo with the "Jarvis PvP Settings" inscription
         var textX = start.X + logo + (12f * s);
@@ -341,15 +365,75 @@ internal sealed class ConfigWindow : Window, IDisposable
 
         var label = T("test_in_world");
         var buttonWidth = ImGui.CalcTextSize(label).X + (28f * s);
-        ImGui.SetCursorScreenPos(new Vector2(right - buttonWidth, start.Y + ((logo - ImGui.GetFrameHeight()) * 0.5f)));
+        var buttonY = start.Y + ((logo - ImGui.GetFrameHeight()) * 0.5f);
+        ImGui.SetCursorScreenPos(new Vector2(right - buttonWidth, buttonY));
         if (ToggleButton($"{label}###test_in_world", OverlayRenderer.TestInWorld, new Vector2(buttonWidth, 0f)))
             OverlayRenderer.TestInWorld = !OverlayRenderer.TestInWorld;
         HoverHelp("test_in_world_help");
+
+        DrawProfileButton(right - buttonWidth - (8f * s), buttonY, s);
 
         ImGui.SetCursorScreenPos(new Vector2(start.X, start.Y + logo + (8f * s)));
         var lineY = ImGui.GetCursorScreenPos().Y;
         drawList.AddLine(new Vector2(start.X, lineY), new Vector2(right, lineY), U32(palette.Border), 1f);
         ImGui.Dummy(new Vector2(0f, 4f * s));
+    }
+
+    /// <summary>The settings profile of each PvP mode: the list picks the profile to use and edit.</summary>
+    private void DrawProfileButton(float right, float y, float s)
+    {
+        var preview = $"{T("profile")}: {Profiles.Name(configuration.ActiveProfile)}";
+        var width = 0f;
+        for (var i = 0; i < Profiles.Count; i++)
+            width = Math.Max(width, ImGui.CalcTextSize($"{T("profile")}: {Profiles.Name(i)}").X);
+        width += ImGui.GetFrameHeight() + (20f * s);
+        ImGui.SetCursorScreenPos(new Vector2(right - width, y));
+        ImGui.SetNextItemWidth(width);
+
+        var accent = Current.Accent;
+        ImGui.PushStyleColor(ImGuiCol.Header, accent with { W = 0.50f });
+        ImGui.PushStyleColor(ImGuiCol.HeaderHovered, Current.Text with { W = 0.14f });
+        ImGui.PushStyleColor(ImGuiCol.HeaderActive, Current.Text with { W = 0.22f });
+        PushPopupBorder();
+        if (ImGui.BeginCombo("###profile", preview))
+        {
+            for (var i = 0; i < Profiles.Count; i++)
+            {
+                if (ImGui.Selectable($"{Profiles.Name(i)}###profile.{i}", configuration.ActiveProfile == i))
+                    Profiles.Switch(configuration, i);
+            }
+
+            ImGui.Separator();
+            var auto = configuration.AutoProfiles;
+            if (ImGui.Checkbox(L("profile_auto", "profile.auto"), ref auto))
+            {
+                configuration.AutoProfiles = auto;
+                changed = true;
+                if (auto)
+                    Profiles.Follow(configuration, Plugin.ClientState.TerritoryType);
+            }
+
+            HoverHelp("profile_auto_help");
+            ImGui.EndCombo();
+        }
+
+        PopPopupBorder();
+        ImGui.PopStyleColor(3);
+        HoverHelp("profile_help");
+    }
+
+    private Dalamud.Interface.Textures.TextureWraps.IDalamudTextureWrap? Logo()
+    {
+        try
+        {
+            return Plugin.TextureProvider
+                .GetFromManifestResource(typeof(ConfigWindow).Assembly, "JarvisPvP.logo.png")
+                .GetWrapOrDefault();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private void DrawSidebar(float s)
@@ -359,7 +443,7 @@ internal sealed class ConfigWindow : Window, IDisposable
         ImGui.Dummy(new Vector2(0f, 2f * s));
         for (var i = 0; i < Pages.Length; i++)
         {
-            if (i == 7)
+            if (i == 8)
             {
                 ImGui.Dummy(new Vector2(0f, 3f * s));
                 var position = ImGui.GetCursorScreenPos();
@@ -384,7 +468,7 @@ internal sealed class ConfigWindow : Window, IDisposable
         drawList.AddRectFilled(minimum, maximum, U32(color with { W = 0.14f }), pillHeight * 0.5f);
         drawList.AddRect(minimum, maximum, U32(color with { W = 0.45f }), pillHeight * 0.5f, ImDrawFlags.None, 1f);
         drawList.AddCircleFilled(minimum + new Vector2(15f * s, pillHeight * 0.5f), 4f * s, U32(color));
-        drawList.AddText(minimum + new Vector2(27f * s, (pillHeight - ImGui.GetFontSize()) * 0.5f), U32(color), text);
+        drawList.AddText(Snap(minimum + new Vector2(27f * s, (pillHeight - ImGui.GetFontSize()) * 0.5f)), U32(color), text);
         if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(minimum, maximum))
             Tooltip(StatusHelp());
     }
@@ -487,12 +571,15 @@ internal sealed class ConfigWindow : Window, IDisposable
                 DrawTargetingPage();
                 break;
             case 7:
-                DrawAppearancePage(s);
+                DrawQueuePage();
                 break;
             case 8:
-                DrawChangelogPage();
+                DrawAppearancePage(s);
                 break;
             case 9:
+                DrawChangelogPage();
+                break;
+            case 10:
                 DrawDiagnosticsPage(s);
                 break;
             default:
@@ -548,6 +635,9 @@ internal sealed class ConfigWindow : Window, IDisposable
             Swatch("target.outline", configuration.TargetOutlineColor, v => configuration.TargetOutlineColor = v, Defaults.TargetOutlineColor);
         }
 
+        Check("click_target", configuration.ClickToTarget, v => configuration.ClickToTarget = v);
+        Help("click_target_help");
+
         Reset("general",
             nameof(Configuration.Enabled), nameof(Configuration.HideWhenGameUiIsHidden), nameof(Configuration.HideBehindPluginWindows),
             nameof(Configuration.DrawOutsidePvPForPositioning), nameof(Configuration.RequireNativeNameplatePresence),
@@ -567,6 +657,8 @@ internal sealed class ConfigWindow : Window, IDisposable
         }
         else
         {
+            Check("follow_height", configuration.FollowCharacterHeight, v => configuration.FollowCharacterHeight = v);
+            Help("follow_height_help");
             Slider("height_above", configuration.WorldHeight, 0.5f, 4.5f, Yalms("%.2f"), v => configuration.WorldHeight = v, fallback: Defaults.WorldHeight);
             Help("height_above_help");
         }
@@ -1036,7 +1128,7 @@ internal sealed class ConfigWindow : Window, IDisposable
                 U32(tile.Accent),
                 1f * s);
             drawList.AddText(
-                position + new Vector2(tileWidth * 0.32f, tileHeight - ImGui.GetFontSize() - (6f * s)),
+                Snap(position + new Vector2(tileWidth * 0.32f, tileHeight - ImGui.GetFontSize() - (6f * s))),
                 U32(tile.Text),
                 T(NameKeys[i]));
             drawList.PopClipRect();
@@ -1197,8 +1289,45 @@ internal sealed class ConfigWindow : Window, IDisposable
         EndCard();
     }
 
+    private void DrawQueuePage()
+    {
+        BeginCard("sec_queue", FontAwesomeIcon.HourglassHalf);
+        ImGui.TextDisabled(T("queue_help"));
+        ImGui.Spacing();
+        Check("auto_requeue", configuration.AutoRequeue, v => configuration.AutoRequeue = v);
+        Help("auto_requeue_help");
+        if (configuration.AutoRequeue)
+        {
+            Indented(() =>
+            {
+                Combo("queue_what", configuration.RequeueEntry, QueueAssistant.EntryNames(), v => configuration.RequeueEntry = v);
+                Slider("queue_delay", configuration.RequeueDelay, 0f, 5f, "%.0f s", v => configuration.RequeueDelay = v, fallback: Defaults.RequeueDelay);
+                Help("delay_help");
+            });
+        }
+
+        Check("auto_commence", configuration.AutoCommence, v => configuration.AutoCommence = v);
+        Help("auto_commence_help");
+        Check("auto_leave", configuration.AutoLeave, v => configuration.AutoLeave = v);
+        Help("auto_leave_help");
+        if (configuration.AutoLeave)
+        {
+            Indented(() =>
+            {
+                Slider("leave_delay", configuration.LeaveDelay, 0f, 5f, "%.0f s", v => configuration.LeaveDelay = v, fallback: Defaults.LeaveDelay);
+                Help("delay_help");
+            });
+        }
+
+        Check("auto_commend", configuration.AutoCommend, v => configuration.AutoCommend = v);
+        Help("auto_commend_help");
+        ImGui.Spacing();
+        ImGui.TextColored(Current.Warn, T("queue_warning"));
+        EndCard();
+    }
+
     /// <summary>Every version, newest first; 1.0 is the release. Texts are in Loc ("cl_" + version, one line per change).</summary>
-    private static readonly string[] ChangelogVersions = { "1.2.1", "1.2", "1.1", "1.0" };
+    private static readonly string[] ChangelogVersions = { "1.3", "1.2.1", "1.2", "1.1", "1.0" };
 
     private void DrawChangelogPage()
     {
@@ -1297,7 +1426,7 @@ internal sealed class ConfigWindow : Window, IDisposable
         var columns = inner >= 600f * s ? 4 : 2;
         var gap = 8f * s;
         var width = MathF.Floor((inner - (gap * (columns - 1))) / columns);
-        var height = 54f * s;
+        var height = 60f * s;
         for (var i = 0; i < tiles.Length; i++)
         {
             if (i % columns != 0)
@@ -1323,11 +1452,13 @@ internal sealed class ConfigWindow : Window, IDisposable
                 drawList.AddText(minimum + new Vector2(12f * s, 8f * s), U32(tiles[i].Color), tiles[i].Value);
             }
 
-            var captionSize = ImGui.GetFontSize() * 0.88f;
+            // The caption is drawn at the window font's own size: Dalamud's default font is the game's Axis, which only
+            // exists in a few fixed sizes, so any smaller size (scaled or built) comes out blurry.
+            var captionSize = ImGui.GetFontSize();
             drawList.AddText(
                 ImGui.GetFont(),
                 captionSize,
-                new Vector2(minimum.X + (12f * s), MathF.Round(maximum.Y - captionSize - (8f * s))),
+                new Vector2(MathF.Round(minimum.X + (12f * s)), MathF.Round(maximum.Y - captionSize - (8f * s))),
                 U32(palette.TextDim),
                 tiles[i].Caption);
             drawList.PopClipRect();
@@ -1548,6 +1679,9 @@ internal sealed class ConfigWindow : Window, IDisposable
             drawList.AddLine(new Vector2(textEnd, position.Y + (lineHeight * 0.5f)), new Vector2(right, position.Y + (lineHeight * 0.5f)), U32(palette.Border), 1f);
         ImGui.Dummy(new Vector2(0f, lineHeight + (2f * s)));
     }
+
+    /// <summary>Whole-pixel text position: text between pixels is drawn blurry.</summary>
+    private static Vector2 Snap(Vector2 position) => new(MathF.Round(position.X), MathF.Round(position.Y));
 
     private static string Yalms(string number) => number + " " + Unit("yalms");
 

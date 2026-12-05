@@ -45,11 +45,25 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService]
     internal static ITextureProvider TextureProvider { get; private set; } = null!;
 
+    [PluginService]
+    internal static IFramework Framework { get; private set; } = null!;
+
+    [PluginService]
+    internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
+
+    [PluginService]
+    internal static ICondition Condition { get; private set; } = null!;
+
+    [PluginService]
+    internal static IChatGui ChatGui { get; private set; } = null!;
+
     private readonly WindowSystem windowSystem = new("PvPTopPlates");
     private readonly ConfigWindow configWindow;
     private readonly NativeNameplateTracker nameplateTracker;
     private readonly GuardActionTracker guardActionTracker;
     private readonly OverlayRenderer overlayRenderer;
+    private readonly QueueAssistant queueAssistant;
+    private uint lastTerritory = uint.MaxValue;
 
     internal Configuration Configuration { get; }
 
@@ -74,6 +88,8 @@ public sealed class Plugin : IDalamudPlugin
             nameplateTracker,
             guardActionTracker);
         configWindow = new ConfigWindow(Configuration, overlayRenderer);
+        queueAssistant = new QueueAssistant(Configuration);
+        Framework.Update += OnFrameworkUpdate;
 
         windowSystem.AddWindow(configWindow);
 
@@ -96,6 +112,8 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        Framework.Update -= OnFrameworkUpdate;
+        queueAssistant.Dispose();
         PluginInterface.UiBuilder.Draw -= Draw;
         PluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
         PluginInterface.UiBuilder.OpenMainUi -= OpenConfigUi;
@@ -115,8 +133,19 @@ public sealed class Plugin : IDalamudPlugin
         windowSystem.Draw();
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         overlayRenderer.Draw();
+        overlayRenderer.UpdateTargetCursor();
         var milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         overlayRenderer.FrameMs = (overlayRenderer.FrameMs * 0.95) + (milliseconds * 0.05);
+    }
+
+    /// <summary>Profiles follow the PvP mode: checked when the territory changes.</summary>
+    private void OnFrameworkUpdate(IFramework framework)
+    {
+        var territory = ClientState.TerritoryType;
+        if (territory == lastTerritory)
+            return;
+        lastTerritory = territory;
+        Profiles.Follow(Configuration, territory);
     }
 
     private void OpenConfigUi()

@@ -122,6 +122,7 @@ internal sealed class OverlayRenderer : IDisposable
 
     public void Dispose()
     {
+        GameCursor.Reset();
         countdownFont?.Dispose();
         nameFont.Dispose();
         hpFont.Dispose();
@@ -157,6 +158,7 @@ internal sealed class OverlayRenderer : IDisposable
     private const float FigureHeight = 56f;                       // preview figure, px at scale 1
     private const float PixelsPerYalm = FigureHeight / 1.8f;      // the figure stands for a 1.8 yalm character
     private const float DefaultWorldHeight = 2.15f;               // at this height the preview plate clears the head
+    private const float NameClearance = 0.12f;                    // over the game's name position, at default height
     private const float DefaultIconHeight = 2.6f;
     private const ulong TestPlateId = ulong.MaxValue;
     private static readonly float[] PreviewDebuffDurations = { 12f, 8f, 23f };
@@ -692,6 +694,64 @@ internal sealed class OverlayRenderer : IDisposable
             plateExtents[candidate.GameObjectId] = (drawnMinimum - candidate.ScreenPosition, drawnMaximum - candidate.ScreenPosition);
     }
 
+    private const ImGuiWindowFlags ClickZoneFlags =
+        ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings |
+        ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoNav |
+        ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoDocking;
+
+    /// <summary>
+    /// An invisible window over a plate: left click targets the player (the right button does nothing). The window
+    /// takes the click, so the game does not also act on it. Plates under a plugin window get no zone.
+    /// </summary>
+    private void ClickZone(BarCandidate candidate)
+    {
+        if (!plateExtents.TryGetValue(candidate.GameObjectId, out var extents))
+            return;
+
+        var minimum = candidate.ScreenPosition + extents.Min;
+        var maximum = candidate.ScreenPosition + extents.Max;
+        var size = maximum - minimum;
+        if (size.X < 2f || size.Y < 2f || VisiblePieces(minimum, maximum) >= 0)
+            return;
+
+        ImGui.SetNextWindowPos(minimum);
+        ImGui.SetNextWindowSize(size);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
+        if (ImGui.Begin($"###jpvp.click.{candidate.GameObjectId}", ClickZoneFlags))
+        {
+            ImGui.InvisibleButton("##plate", size, ImGuiButtonFlags.MouseButtonLeft);
+            if (ImGui.IsItemHovered())
+                plateHovered = true;
+            if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
+            {
+                var target = Plugin.ObjectTable.SearchById(candidate.GameObjectId);
+                if (target != null)
+                    Plugin.TargetManager.Target = target;
+            }
+        }
+
+        ImGui.End();
+        ImGui.PopStyleVar(3);
+    }
+
+    private bool plateHovered;
+
+    /// <summary>The game's magnifier over a clickable plate (GameCursor); called every frame by the plugin.</summary>
+    public void UpdateTargetCursor()
+    {
+        GameCursor.Update(plateHovered);
+        plateHovered = false;
+    }
+
+    /// <summary>Forget the preview's measured plate sizes: after a profile switch or a setting change it refits.</summary>
+    public void ResetPreviewLayout()
+    {
+        Array.Clear(previewMeasured);
+        Array.Clear(previewHasPrevious);
+    }
+
     private void DrawPlate(ImDrawListPtr drawList, BarCandidate candidate, float uiScale)
     {
         if (candidate.HasFeet)
@@ -1022,6 +1082,16 @@ internal sealed class OverlayRenderer : IDisposable
                 drawnWithMarker.Add(candidate.GameObjectId);
         }
 
+        if (configuration.ClickToTarget)
+        {
+            // nearest plates last, so they sit on top where plates overlap (the same order they are drawn in)
+            foreach (var candidate in candidates)
+            {
+                if (candidate.Relation != PlayerRelation.LocalPlayer)
+                    ClickZone(candidate);
+            }
+        }
+
         if (configuration.TargetingMeIcons && targetingMe.Count > 0)
             DrawTargetingMeIcons(drawList, localPlayer, uiScale);
     }
@@ -1163,14 +1233,17 @@ internal sealed class OverlayRenderer : IDisposable
         // The actor's position is smoothed in the world (jumps, knock-ups, network jitter), then projected with
         // this frame's camera: camera turns move the plate exactly with the character, without lag.
         var visualPosition = GetVisualPosition(actor);
+        var height = configuration.PlateUnderFeet
+            ? configuration.UnderFeetHeight
+            : configuration.FollowCharacterHeight
+                ? HeadHeight(actor, deltaTime) + (configuration.WorldHeight - DefaultWorldHeight)
+                : configuration.WorldHeight;
         var worldAnchor = StabilizeAnchor(
                               actor.GameObjectId,
                               visualPosition,
                               deltaTime,
                               actor.GameObjectId == localPlayer.GameObjectId) +
-                          (Vector3.UnitY * (configuration.PlateUnderFeet
-                              ? configuration.UnderFeetHeight
-                              : configuration.WorldHeight));
+                          (Vector3.UnitY * height);
         if (!Plugin.GameGui.WorldToScreen(
                 worldAnchor,
                 out var screenPosition,
@@ -1183,6 +1256,7 @@ internal sealed class OverlayRenderer : IDisposable
         screenPosition.Y += configuration.ScreenOffsetY * uiScale;
         if (configuration.PlateUnderFeet)
             screenPosition.Y += configuration.UnderFeetGap * uiScale;   // bars start just under the feet
+        screenPosition = SteadyScreen(actor.GameObjectId, screenPosition);
         if (configuration.PixelSnap)
             screenPosition = new Vector2(MathF.Round(screenPosition.X), MathF.Round(screenPosition.Y));
 
@@ -2438,6 +2512,58 @@ internal sealed class OverlayRenderer : IDisposable
             : rawPosition;
     }
 
+    private readonly Dictionary<ulong, (float Height, uint Frame)> headHeights = new();
+    private readonly Dictionary<ulong, (Vector2 Position, uint Frame)> screenStates = new();
+
+    /// <summary>
+    /// Height of the game's own name position above the character's feet: it follows race, height and scale, so the
+    /// plate sits at the same distance over a Lalafell and a Roegadyn. Eased a little so emotes and mounts do not
+    /// make it jump; the fixed default height is the fallback.
+    /// </summary>
+    private unsafe float HeadHeight(IBattleChara actor, float deltaTime)
+    {
+        var height = DefaultWorldHeight;
+        try
+        {
+            var gameObject = (FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)actor.Address;
+            if (gameObject != null)
+            {
+                var name = default(FFXIVClientStructs.FFXIV.Common.Math.Vector3);
+                gameObject->GetNamePlateWorldPosition(&name);
+                var measured = name.Y - actor.Position.Y;
+                if (float.IsFinite(measured) && measured is > 0.4f and < 8f)
+                    height = measured + NameClearance;
+            }
+        }
+        catch (Exception)
+        {
+            // keep the default height
+        }
+
+        if (headHeights.TryGetValue(actor.GameObjectId, out var last) && frameNumber - last.Frame <= 5)
+            height = last.Height + ((height - last.Height) * (1f - MathF.Exp(-10f * deltaTime)));
+        headHeights[actor.GameObjectId] = (height, frameNumber);
+        return height;
+    }
+
+    /// <summary>
+    /// Ignores screen moves under a pixel. With the camera close to a character the projection turns tiny changes of
+    /// the camera or the model into sub-pixel shaking; real movement is always larger and goes through at once.
+    /// </summary>
+    private Vector2 SteadyScreen(ulong actorId, Vector2 screen)
+    {
+        if (!configuration.StabilizePositions)
+            return screen;
+        if (screenStates.TryGetValue(actorId, out var last) && frameNumber - last.Frame <= 5 &&
+            Math.Abs(screen.X - last.Position.X) < 0.9f && Math.Abs(screen.Y - last.Position.Y) < 0.9f)
+        {
+            screen = last.Position;
+        }
+
+        screenStates[actorId] = (screen, frameNumber);
+        return screen;
+    }
+
     /// <summary>
     /// The model's root as rendered (DrawObject), so the plate sits exactly on the drawn character; the game object
     /// position is the fallback.
@@ -2507,6 +2633,8 @@ internal sealed class OverlayRenderer : IDisposable
 
         positionStates.Clear();
         guardTrackingStates.Clear();
+        headHeights.Clear();
+        screenStates.Clear();
         frameNumber = 1;
     }
 
@@ -2539,6 +2667,25 @@ internal sealed class OverlayRenderer : IDisposable
 
             foreach (var actorId in staleGuardIds)
                 guardTrackingStates.Remove(actorId);
+        }
+
+        stalePositionIds.Clear();
+        foreach (var (actorId, state) in headHeights)
+        {
+            if (frameNumber - state.Frame > 300)
+                stalePositionIds.Add(actorId);
+        }
+
+        foreach (var (actorId, state) in screenStates)
+        {
+            if (frameNumber - state.Frame > 300)
+                stalePositionIds.Add(actorId);
+        }
+
+        foreach (var actorId in stalePositionIds)
+        {
+            headHeights.Remove(actorId);
+            screenStates.Remove(actorId);
         }
     }
 

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>1.2.1.0</Version>
+    <Version>1.3.0.0</Version>
     <AssemblyName>JarvisPvP</AssemblyName>
     <RootNamespace>PvPTopPlates</RootNamespace>
     <Authors>Kwuwa, Petra105</Authors>
@@ -10,4 +10,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\images\logo.png" LogicalName="JarvisPvP.logo.png" />
+    <!-- Dalamud shows images/icon.png next to a dev plugin's dll as its icon in the plugin installer -->
+    <None Include="..\images\icon.png" Link="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

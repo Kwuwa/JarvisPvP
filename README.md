@@ -7,10 +7,10 @@ A Dalamud plugin, based on <a href="https://github.com/Petra105/PvPTopPlates">Pv
 
 <p align="center">
 <img src="https://img.shields.io/badge/Dalamud%20API-15-blue" alt="Dalamud API 15">
-<img src="https://img.shields.io/badge/version-1.2.1-gold" alt="Version 1.2.1">
+<img src="https://img.shields.io/badge/version-1.3-gold" alt="Version 1.3">
 <img src="https://img.shields.io/badge/licence-MIT-green" alt="MIT licence">
 <a href="https://boosty.to/aloyb"><img src="https://img.shields.io/badge/support-Boosty-f15f2c" alt="Support on Boosty"></a>
-<a href="https://hipolink.net/kwuwa"><img src="https://img.shields.io/badge/support-Hipolink-6b5cf2" alt="Support on Hipolink"></a>
+<a href="https://hipolink.net/aloyb"><img src="https://img.shields.io/badge/support-Hipolink-6b5cf2" alt="Support on Hipolink"></a>
 </p>
 
 ---
@@ -32,12 +32,18 @@ Every player in PvP gets a plate that terrain and walls cannot hide, drawn from 
   and a name colour for enemies, party, alliance, other friendly players and yourself.
 - **Text outline** for names and for HP text (timers follow it), set apart for you, the target and allies, each
   with its own colour and thickness.
-- The plate sits above the head or under the feet and follows jumps and dashes exactly.
+- The plate sits above the head (following each character's height) or under the feet and follows jumps and
+  dashes exactly, steady even with the camera close.
+- **Click a plate to target** the player, with the game's own magnifier cursor over it.
 
 ### The settings window (`/jpvp`)
 
-- Pages: Preview, General, Bars, Text, Icons, Debuffs & signs, Targeting me, Appearance, Changelog, Diagnostics,
-  About.
+- Pages: Preview, General, Bars, Text, Icons, Debuffs & signs, Targeting me, Queue, Appearance, Changelog,
+  Diagnostics, About.
+- **Profiles for each PvP mode** (outside matches, Crystalline Conflict, Frontline, Rival Wings): every mode keeps its
+  own settings, they switch with the mode, and each one can be shared with a settings code.
+- **Queue page** (optional, everything off by default): queue again after a match for the mode you pick, commence when
+  the match is ready, leave the match right after the result, commend the first ally; delays of 0 to 5 s.
 - A **live preview** of you, your target and an ally, animated. On each settings page it shows only what that page
   sets.
 - **Test in world**: a sample enemy plate above your own character, to set everything up without a match.
@@ -50,10 +56,12 @@ Every player in PvP gets a plate that terrain and walls cannot hide, drawn from 
 - Interface in English, French, German and Japanese with the official game terms of each language, and in Russian
   (game terms stay in English, as the game has no Russian client).
 
-## Plays by the rules
+## What it does for you, and what it does not
 
-- It only **shows what the game already knows** (HP, statuses, targets, the team lists). It never acts for you,
-  never presses buttons and never automates anything.
+- The plates only **show what the game already knows** (HP, statuses, targets, the team lists). Clicking a plate
+  targets that player, like clicking the character.
+- The **Queue page** acts in the game for you (queueing, commencing, leaving, commending). It is off until you tick
+  it. Like any automation it is against the game's rules, so use it at your own risk.
 - **No network requests.** The log and reports stay on your PC until you paste them somewhere yourself.
 - The game's own UI is never changed, except that a sign over a player can be hidden while Jarvis PvP draws it above
   the plate (option).
@@ -92,7 +100,7 @@ Recorded events contain character names, so look over the report before sending 
 ## Support
 
 Jarvis PvP is free. If you like it, you can support me on [Boosty](https://boosty.to/aloyb) or
-[Hipolink](https://hipolink.net/kwuwa).
+[Hipolink](https://hipolink.net/aloyb).
 
 ## Credits
 

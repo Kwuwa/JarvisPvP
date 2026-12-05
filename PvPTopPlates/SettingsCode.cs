@@ -27,6 +27,15 @@ internal static class SettingsCode
         nameof(Configuration.Theme),
         nameof(Configuration.PinPreview),
         nameof(Configuration.RecordEvents),
+        nameof(Configuration.ActiveProfile),
+        nameof(Configuration.AutoProfiles),
+        nameof(Configuration.AutoRequeue),
+        nameof(Configuration.AutoCommence),
+        nameof(Configuration.AutoLeave),
+        nameof(Configuration.AutoCommend),
+        nameof(Configuration.RequeueEntry),
+        nameof(Configuration.RequeueDelay),
+        nameof(Configuration.LeaveDelay),
 
         // the 1.2 outline, replaced by the per-text outlines (kept only for the settings migration)
         nameof(Configuration.TextOutline),

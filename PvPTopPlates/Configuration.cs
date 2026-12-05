@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Configuration;
 
@@ -15,6 +16,34 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Settings window theme: 0 Midnight blue, 1 Black, 2 Light, 3 Crystal (Final Fantasy).</summary>
     public int Theme { get; set; }
     public bool PinPreview { get; set; } = true;
+
+    /// <summary>Settings profile in use: 0 outside matches, 1 Crystalline Conflict, 2 Frontline, 3 Rival Wings.</summary>
+    public int ActiveProfile { get; set; }
+
+    /// <summary>Switch to the profile of the PvP mode when a match starts (and back outside matches).</summary>
+    public bool AutoProfiles { get; set; } = true;
+
+    /// <summary>The settings of the profiles that are not active, as settings codes.</summary>
+    public Dictionary<int, string> Profiles { get; set; } = new();
+
+    // Queue page: all off by default
+    public bool AutoRequeue { get; set; }
+    public bool AutoCommence { get; set; }
+    public bool AutoLeave { get; set; }
+    public bool AutoCommend { get; set; }
+
+    /// <summary>What to queue after a match: see QueueAssistant.Entries.</summary>
+    public int RequeueEntry { get; set; }
+
+    /// <summary>Seconds to wait before queueing again (once back in town) and before leaving a finished match.</summary>
+    public float RequeueDelay { get; set; }
+    public float LeaveDelay { get; set; }
+
+    /// <summary>Left click on a plate targets that player.</summary>
+    public bool ClickToTarget { get; set; } = true;
+
+    /// <summary>The plate above the head follows each character's own height (the game's name position).</summary>
+    public bool FollowCharacterHeight { get; set; } = true;
     public bool RecordEvents { get; set; }
 
     public bool Enabled { get; set; } = true;
