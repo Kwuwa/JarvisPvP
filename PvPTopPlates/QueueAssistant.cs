@@ -82,13 +82,22 @@ internal sealed unsafe class QueueAssistant : IDisposable
 
     private readonly Configuration configuration;
 
-    // the last PvP content queued: a roulette or a duty (ContentFinderCondition)
-    private byte queuedRoulette;
-    private uint queuedDuty;
-    private bool hasQueue;
+    // A result counts only this long after entering the match territory: a match cannot end sooner, so no window of
+    // the countdown before the start (or of a plugin reload) can ever be taken for the end of the match.
+    private const long MinimumMatchMs = 30_000;
+
+    // The leave and the commendation belong to one match: they are armed by its result (only if the setting is on at
+    // that moment), stay in its territory and expire soon after it; nothing is carried over to the next match.
+    private const long LeaveWindowMs = 30_000;
+    private const long RequeueWindowMs = 10 * 60_000;
+
+    private uint territory;
+    private long territoryEnteredAt;
+    private uint matchTerritory;
 
     private long matchEnded = -1;
-    private bool left;
+    private bool leaveArmed;
+    private bool commendArmed;
     private bool commended;
     private long commendAt = -1;
     private long commendedAt = -1;
@@ -123,7 +132,7 @@ internal sealed unsafe class QueueAssistant : IDisposable
     {
         try
         {
-            RememberQueue();
+            TrackTerritory();
             if (commenceAt >= 0 && Now >= commenceAt)
                 Commence();
             if (commendAt >= 0 && Now >= commendAt)
@@ -135,43 +144,49 @@ internal sealed unsafe class QueueAssistant : IDisposable
         {
             UiLog.Warn("Queue assistant step failed.", exception);
             requeuePending = false;
+            leaveArmed = commendArmed = false;
             commenceAt = commendAt = -1;
         }
     }
 
-    // ------------------------------------------------------------------ what was queued
+    // ------------------------------------------------------------------ where the player is
 
-    private void RememberQueue()
+    /// <summary>A new territory (entering or leaving a match) drops everything armed in the previous one.</summary>
+    private void TrackTerritory()
+    {
+        var current = Plugin.ClientState.TerritoryType;
+        if (current == territory)
+            return;
+        territory = current;
+        territoryEnteredAt = Now;
+        if (leaveArmed || commendArmed || commendAt >= 0 || commenceAt >= 0)
+            UiLog.Info("Queue: new area, pending match steps dropped.");
+        leaveArmed = commendArmed = false;
+        commendAt = commenceAt = -1;
+    }
+
+    /// <summary>True when the player is queued (or the duty popped) for a PvP roulette or a PvP duty right now.</summary>
+    private static bool InPvPQueue()
     {
         var finder = ContentsFinder.Instance();
         if (finder == null)
-            return;
+            return false;
 
         var info = &finder->QueueInfo;
         if (info->QueueState is not (ContentsFinderQueueState.Queued or ContentsFinderQueueState.Ready or ContentsFinderQueueState.Pending))
-            return;
+            return false;
 
         var roulette = info->QueuedContentRouletteId;
         if (roulette != 0)
-        {
-            if (Array.IndexOf(PvPRoulettes, roulette) < 0)
-                return;
-            queuedRoulette = roulette;
-            queuedDuty = 0;
-            hasQueue = true;
-            return;
-        }
+            return Array.IndexOf(PvPRoulettes, roulette) >= 0;
 
         foreach (var entry in info->QueuedEntries)
         {
-            var duty = entry.Id;
-            if (duty == 0 || !IsPvPDuty(duty))
-                continue;
-            queuedDuty = duty;
-            queuedRoulette = 0;
-            hasQueue = true;
-            return;
+            if (entry.Id != 0 && IsPvPDuty(entry.Id))
+                return true;
         }
+
+        return false;
     }
 
     private static bool IsPvPDuty(uint duty)
@@ -190,7 +205,7 @@ internal sealed unsafe class QueueAssistant : IDisposable
 
     private void OnDutyReady(AddonEvent type, AddonArgs args)
     {
-        if (!configuration.AutoCommence || !hasQueue)
+        if (!configuration.AutoCommence || Profiles.ModeOf(Plugin.ClientState.TerritoryType) != 0 || !InPvPQueue())
             return;
         commenceAt = Now + 1_000;     // a moment after the window opens, like a person would
     }
@@ -198,6 +213,8 @@ internal sealed unsafe class QueueAssistant : IDisposable
     private void Commence()
     {
         commenceAt = -1;
+        if (!configuration.AutoCommence || !InPvPQueue())
+            return;
         var window = Window(DutyReady);
         if (window == null)
             return;
@@ -213,19 +230,28 @@ internal sealed unsafe class QueueAssistant : IDisposable
     /// </summary>
     private void OnMatchResult(AddonEvent type, AddonArgs args)
     {
-        if (Profiles.ModeOf(Plugin.ClientState.TerritoryType) == 0)
+        var current = Plugin.ClientState.TerritoryType;
+        if (Profiles.ModeOf(current) == 0)
             return;                                       // the commendation notice also shows after dungeons
-        if (matchEnded >= 0 && Now - matchEnded < 60_000)
+        if (current != territory || Now - territoryEnteredAt < MinimumMatchMs)
+        {
+            UiLog.Info($"Queue: {args.AddonName} right after entering the area, not a match result: ignored.");
             return;
+        }
+
+        if (matchEnded >= 0 && matchTerritory == current && Now - matchEnded < 60_000)
+            return;                                       // the same match: the results window after the notice
         matchEnded = Now;
-        left = false;
+        matchTerritory = current;
+        leaveArmed = configuration.AutoLeave;
+        commendArmed = configuration.AutoCommend;
         commended = false;
         commendedAt = -1;
         requeuePending = configuration.AutoRequeue;
         requeueStep = 0;
         requeueStepAt = Now;
         UiLog.Info($"Queue: match over ({args.AddonName}).");
-        if (configuration.AutoCommend)
+        if (commendArmed)
             OpenCommendation();
     }
 
@@ -242,7 +268,7 @@ internal sealed unsafe class QueueAssistant : IDisposable
 
     private void OnCommendation(AddonEvent type, AddonArgs args)
     {
-        if (!configuration.AutoCommend || commended || matchEnded < 0 || Now - matchEnded > 120_000)
+        if (!commendArmed || !configuration.AutoCommend || commended || !InMatchOfResult(120_000))
             return;
         commendAt = Now + 300;
     }
@@ -251,6 +277,8 @@ internal sealed unsafe class QueueAssistant : IDisposable
     private void Commend()
     {
         commendAt = -1;
+        if (!commendArmed || !configuration.AutoCommend || !InMatchOfResult(120_000))
+            return;
         var window = Window(Commendation);
         if (window == null)
             return;
@@ -260,15 +288,34 @@ internal sealed unsafe class QueueAssistant : IDisposable
         UiLog.Info("Queue: first ally commended.");
     }
 
+    /// <summary>True while still in the match whose result was seen, at most <paramref name="window"/> ms after it.</summary>
+    private bool InMatchOfResult(long window) =>
+        matchEnded >= 0 && Now - matchEnded <= window && Plugin.ClientState.TerritoryType == matchTerritory;
+
     private void LeaveWhenDone()
     {
-        if (!configuration.AutoLeave || matchEnded < 0 || left)
+        if (!leaveArmed)
             return;
+
+        // Unticking the setting cancels; the leave only happens in the match whose result was seen and shortly after it
+        if (!configuration.AutoLeave)
+        {
+            leaveArmed = false;
+            UiLog.Info("Queue: leaving cancelled (setting turned off).");
+            return;
+        }
+
+        if (!InMatchOfResult(LeaveWindowMs) || Profiles.ModeOf(Plugin.ClientState.TerritoryType) == 0)
+        {
+            leaveArmed = false;
+            UiLog.Warn("Queue: the match could not be left in time, leave it by hand.");
+            return;
+        }
 
         // Right after the result (plus the chosen delay). With commending on, the commendation comes first: wait for it
         // (at most 5 s, in case no commendation window opens), then leave.
         var from = matchEnded;
-        if (configuration.AutoCommend)
+        if (commendArmed)
         {
             if (!commended && Now - matchEnded < 5_000)
                 return;
@@ -279,17 +326,10 @@ internal sealed unsafe class QueueAssistant : IDisposable
         if (Now - from < (long)(Math.Clamp(configuration.LeaveDelay, 0f, 5f) * 1000f))
             return;
 
-        var events = EventFramework.Instance();
-        if (events == null || Profiles.ModeOf(Plugin.ClientState.TerritoryType) == 0)
-        {
-            left = true;
+        if (EventFramework.Instance() == null || !EventFramework.CanLeaveCurrentContent())
             return;
-        }
-
-        if (!EventFramework.CanLeaveCurrentContent())
-            return;
+        leaveArmed = false;
         EventFramework.LeaveCurrentContent(false);
-        left = true;
         UiLog.Info("Queue: left the match.");
     }
 
@@ -299,7 +339,7 @@ internal sealed unsafe class QueueAssistant : IDisposable
     {
         if (!requeuePending)
             return;
-        if (!configuration.AutoRequeue)
+        if (!configuration.AutoRequeue || Now - matchEnded > RequeueWindowMs)
         {
             requeuePending = false;
             return;
@@ -341,7 +381,6 @@ internal sealed unsafe class QueueAssistant : IDisposable
                     agent->OpenRouletteDuty(roulette, false);
                 else
                     agent->OpenRegularDuty(duty, false);
-                hasQueue = true;
                 requeueStep = 1;
                 requeueStepAt = Now;
                 break;
