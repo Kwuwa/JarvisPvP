@@ -100,7 +100,7 @@ Recorded events contain character names, so look over the report before sending 
 ## Support
 
 Jarvis PvP is free. If you like it, you can support me on [Boosty](https://boosty.to/aloyb) or
-[Hipolink](https://hipolink.net/aloyb).
+[Hipolink](https://hipolink.net/aloyb). News about the plugin: [X @kwuwa_x](https://x.com/kwuwa_x).
 
 ## Credits
 

@@ -28,6 +28,7 @@ internal sealed class ConfigWindow : Window, IDisposable
 {
     private const string BoostyUrl = "https://boosty.to/aloyb";
     private const string HipolinkUrl = "https://hipolink.net/aloyb";
+    private const string XUrl = "https://x.com/kwuwa_x";
     private const string GitHubUrl = "https://github.com/Kwuwa/JarvisPvP";
     private const string NewIssueUrl = GitHubUrl + "/issues/new?title=%5BBug%5D%20";
     private const ImGuiWindowFlags BaseFlags =
@@ -371,12 +372,37 @@ internal sealed class ConfigWindow : Window, IDisposable
             OverlayRenderer.TestInWorld = !OverlayRenderer.TestInWorld;
         HoverHelp("test_in_world_help");
 
-        DrawProfileButton(right - buttonWidth - (8f * s), buttonY, s);
+        // support buttons between the profile and Test in world: brand name only, brand colour, the link on hover
+        var gap = 6f * s;
+        var next = right - buttonWidth - gap;
+        next = SupportButton("Hipolink", HipolinkColor, HipolinkUrl, "support_hipolink", "header.hipolink", next, buttonY, s) - gap;
+        next = SupportButton("Boosty", BoostyColor, BoostyUrl, "support_boosty", "header.boosty", next, buttonY, s) - (8f * s);
+        DrawProfileButton(next, buttonY, s);
 
         ImGui.SetCursorScreenPos(new Vector2(start.X, start.Y + logo + (8f * s)));
         var lineY = ImGui.GetCursorScreenPos().Y;
         drawList.AddLine(new Vector2(start.X, lineY), new Vector2(right, lineY), U32(palette.Border), 1f);
         ImGui.Dummy(new Vector2(0f, 4f * s));
+    }
+
+    private static readonly Vector4 BoostyColor = new(0.945f, 0.373f, 0.173f, 1f);       // Boosty orange
+    private static readonly Vector4 HipolinkColor = new(0.42f, 0.36f, 0.95f, 1f);        // Hipolink violet
+
+    /// <summary>A compact brand-coloured link button ending at <paramref name="right"/>; returns its left edge.</summary>
+    private static float SupportButton(string label, Vector4 color, string url, string helpKey, string id, float right, float y, float s)
+    {
+        var width = ImGui.CalcTextSize(label).X + (20f * s);
+        ImGui.SetCursorScreenPos(new Vector2(right - width, y));
+        ImGui.PushStyleColor(ImGuiCol.Button, color);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Vector4.Lerp(color, Vector4.One, 0.15f) with { W = 1f });
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, Vector4.Lerp(color, new Vector4(0f, 0f, 0f, 1f), 0.12f) with { W = 1f });
+        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f));
+        if (ImGui.Button($"{label}###{id}", new Vector2(width, 0f)))
+            Util.OpenLink(url);
+        ImGui.PopStyleColor(4);
+        if (ImGui.IsItemHovered())
+            Tooltip($"{T(helpKey)}\n{url}");
+        return right - width;
     }
 
     /// <summary>The settings profile of each PvP mode: the list picks the profile to use and edit.</summary>
@@ -1369,26 +1395,16 @@ internal sealed class ConfigWindow : Window, IDisposable
         ImGui.TextUnformatted(T("about_desc"));
         EndCard();
 
-        BeginCard("sec_support", FontAwesomeIcon.HandHoldingHeart);
-        var boosty = new Vector4(0.945f, 0.373f, 0.173f, 1f);            // Boosty orange
-        ImGui.PushStyleColor(ImGuiCol.Button, boosty);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, boosty with { X = 1f, Y = 0.47f, Z = 0.26f });
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, boosty with { X = 0.85f, Y = 0.31f, Z = 0.13f });
+        // links: X, GitHub, report a problem (support buttons are in the window header)
+        BeginCard("sec_links", FontAwesomeIcon.Link);
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.06f, 0.06f, 0.07f, 1f));      // X black
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.20f, 0.20f, 0.22f, 1f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.12f, 0.12f, 0.14f, 1f));
         ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f));
-        if (ImGui.Button(L("support_boosty", "about.boosty")))
-            Util.OpenLink(BoostyUrl);
+        if (ImGui.Button("X  @kwuwa_x###about.x"))
+            Util.OpenLink(XUrl);
         ImGui.PopStyleColor(4);
-        HoverText(BoostyUrl);
-        ImGui.SameLine();
-        var hipolink = new Vector4(0.42f, 0.36f, 0.95f, 1f);
-        ImGui.PushStyleColor(ImGuiCol.Button, hipolink);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, hipolink with { X = 0.52f, Y = 0.46f, Z = 1f });
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, hipolink with { X = 0.36f, Y = 0.30f, Z = 0.85f });
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f));
-        if (ImGui.Button(L("support_hipolink", "about.hipolink")))
-            Util.OpenLink(HipolinkUrl);
-        ImGui.PopStyleColor(4);
-        HoverText(HipolinkUrl);
+        HoverText(XUrl);
         ImGui.SameLine();
         if (ImGui.Button("GitHub###about.github"))
             Util.OpenLink(GitHubUrl);
