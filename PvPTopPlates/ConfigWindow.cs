@@ -1353,7 +1353,7 @@ internal sealed class ConfigWindow : Window, IDisposable
     }
 
     /// <summary>Every version, newest first; 1.0 is the release. Texts are in Loc ("cl_" + version, one line per change).</summary>
-    private static readonly string[] ChangelogVersions = { "1.3.1", "1.3", "1.2.1", "1.2", "1.1", "1.0" };
+    private static readonly string[] ChangelogVersions = { "1.3.2", "1.3.1", "1.3", "1.2.1", "1.2", "1.1", "1.0" };
 
     private void DrawChangelogPage()
     {

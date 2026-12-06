@@ -36,6 +36,15 @@ internal static unsafe class GameCursor
         try
         {
             var io = ImGui.GetIO();
+
+            // A held button over the world turns the camera: the game hides the cursor and pins it in place. Touch
+            // nothing then, or a plate passing under the pinned cursor would make it flicker into view.
+            if (!io.WantCaptureMouse && AnyButtonDown())
+            {
+                handBack = 0;
+                return;
+            }
+
             if (!overPlate)
             {
                 if (active)
@@ -85,9 +94,8 @@ internal static unsafe class GameCursor
     }
 
     /// <summary>
-    /// The mouse left the plate. While it was over the plate the game saw no mouse, so it only notices what is under
-    /// it a little later; for half a second the cursor shows what is really under it now: the magnifier over a
-    /// character (the game's mouse-over target), the arrow elsewhere. Then the game has it again.
+    /// The mouse left the plate: for half a second the cursor shows what is really under it now (the magnifier over a
+    /// character, the game's mouse-over target; the arrow elsewhere), then the game shows its own again.
     /// </summary>
     private static void Leave(ImGuiIOPtr io)
     {
@@ -164,7 +172,49 @@ internal static unsafe class GameCursor
             sizeIndex = index;
     }
 
+    /// <summary>
+    /// The mouse is the game's and over the 3D world: the game window is in front and no game window (party list,
+    /// hotbar, chat) is under the mouse.
+    /// </summary>
+    public static bool GameHasMouse()
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero)
+            return false;
+        GetWindowThreadProcessId(foreground, out var process);
+        if (process != (uint)Environment.ProcessId)
+            return false;
+
+        var stage = AtkStage.Instance();
+        return stage == null || stage->AtkCollisionManager == null || stage->AtkCollisionManager->IntersectingAddon == null;
+    }
+
+    /// <summary>The left button is held (the primary one: Windows can swap the buttons).</summary>
+    public static bool LeftButtonDown()
+    {
+        var key = GetSystemMetrics(SwapButtons) != 0 ? 0x02 : 0x01;
+        return (GetAsyncKeyState(key) & 0x8000) != 0;
+    }
+
+    /// <summary>Any of the left, right or middle buttons is held.</summary>
+    private static bool AnyButtonDown() =>
+        (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0 || (GetAsyncKeyState(0x04) & 0x8000) != 0;
+
     // ------------------------------------------------------------------ Win32
+
+    private const int SwapButtons = 23;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
 
     private const uint ImageCursor = 2;
     private const uint LoadShared = 0x8000;

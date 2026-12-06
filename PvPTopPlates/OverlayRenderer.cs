@@ -694,14 +694,10 @@ internal sealed class OverlayRenderer : IDisposable
             plateExtents[candidate.GameObjectId] = (drawnMinimum - candidate.ScreenPosition, drawnMaximum - candidate.ScreenPosition);
     }
 
-    private const ImGuiWindowFlags ClickZoneFlags =
-        ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings |
-        ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoNav |
-        ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoDocking;
-
     /// <summary>
-    /// An invisible window over a plate: left click targets the player (the right button does nothing). The window
-    /// takes the click, so the game does not also act on it. Plates under a plugin window get no zone.
+    /// The clickable area of a plate, kept for the hit test of this frame (nearest plates last). No ImGui window is
+    /// made for it: a window under the mouse makes Dalamud take every mouse button away from the game, so the right
+    /// button could not turn the camera over a plate. Plates under a plugin window get no area.
     /// </summary>
     private void ClickZone(BarCandidate candidate)
     {
@@ -714,26 +710,72 @@ internal sealed class OverlayRenderer : IDisposable
         if (size.X < 2f || size.Y < 2f || VisiblePieces(minimum, maximum) >= 0)
             return;
 
-        ImGui.SetNextWindowPos(minimum);
-        ImGui.SetNextWindowSize(size);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
-        if (ImGui.Begin($"###jpvp.click.{candidate.GameObjectId}", ClickZoneFlags))
+        clickZones.Add((candidate.GameObjectId, minimum, maximum));
+    }
+
+    private readonly List<(ulong Id, Vector2 Min, Vector2 Max)> clickZones = new();
+    private ulong pressedPlate;
+    private Vector2 pressedAt;
+    private long pressedTime;
+    private bool leftWasDown;
+    private ulong clickedPlate;
+    private int reassertFrames;
+
+    /// <summary>
+    /// Left click on a plate targets its player. The mouse stays the game's: every button reaches the game as usual
+    /// (the right button turns the camera, a left drag too); a click counts only when the left button goes down and up
+    /// on the same plate, quickly and without moving, while no plugin window and no game window is under the mouse.
+    /// </summary>
+    private void HandlePlateClicks()
+    {
+        var io = ImGui.GetIO();
+        var mouse = io.MousePos;
+        ulong hovered = 0;
+        if (clickZones.Count > 0 && !io.WantCaptureMouse && GameCursor.GameHasMouse())
         {
-            ImGui.InvisibleButton("##plate", size, ImGuiButtonFlags.MouseButtonLeft);
-            if (ImGui.IsItemHovered())
-                plateHovered = true;
-            if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
+            for (var i = clickZones.Count - 1; i >= 0; i--)
             {
-                var target = Plugin.ObjectTable.SearchById(candidate.GameObjectId);
-                if (target != null)
-                    Plugin.TargetManager.Target = target;
+                var zone = clickZones[i];
+                if (mouse.X >= zone.Min.X && mouse.X <= zone.Max.X && mouse.Y >= zone.Min.Y && mouse.Y <= zone.Max.Y)
+                {
+                    hovered = zone.Id;
+                    break;
+                }
             }
         }
 
-        ImGui.End();
-        ImGui.PopStyleVar(3);
+        plateHovered = hovered != 0;
+
+        var down = GameCursor.LeftButtonDown();
+        var now = Environment.TickCount64;
+        if (down && !leftWasDown)
+        {
+            pressedPlate = hovered;
+            pressedAt = mouse;
+            pressedTime = now;
+        }
+        else if (!down && leftWasDown)
+        {
+            if (pressedPlate != 0 && hovered == pressedPlate && now - pressedTime <= 600 &&
+                Vector2.Distance(mouse, pressedAt) <= 6f * Math.Max(1f, ImGuiHelpers.GlobalScale))
+            {
+                clickedPlate = pressedPlate;
+                reassertFrames = 3;
+            }
+
+            pressedPlate = 0;
+        }
+
+        leftWasDown = down;
+
+        // The game sees the same click: if it targets whatever is behind the plate, the plate's player wins
+        if (reassertFrames > 0)
+        {
+            reassertFrames--;
+            var target = Plugin.ObjectTable.SearchById(clickedPlate);
+            if (target != null && Plugin.TargetManager.Target?.GameObjectId != clickedPlate)
+                Plugin.TargetManager.Target = target;
+        }
     }
 
     private bool plateHovered;
@@ -1082,6 +1124,7 @@ internal sealed class OverlayRenderer : IDisposable
                 drawnWithMarker.Add(candidate.GameObjectId);
         }
 
+        clickZones.Clear();
         if (configuration.ClickToTarget)
         {
             // nearest plates last, so they sit on top where plates overlap (the same order they are drawn in)
@@ -1091,6 +1134,8 @@ internal sealed class OverlayRenderer : IDisposable
                     ClickZone(candidate);
             }
         }
+
+        HandlePlateClicks();
 
         if (configuration.TargetingMeIcons && targetingMe.Count > 0)
             DrawTargetingMeIcons(drawList, localPlayer, uiScale);
